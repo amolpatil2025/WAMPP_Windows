@@ -11,7 +11,7 @@ require __DIR__ . '/includes/bootstrap.php';
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Nunito:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="assets/app.css?v=23">
+  <link rel="stylesheet" href="assets/app.css?v=24">
 </head>
 <body class="theme-neu">
   <div class="app">
@@ -215,6 +215,7 @@ require __DIR__ . '/includes/bootstrap.php';
             <div class="php-mode-tabs" role="tablist">
               <button type="button" class="mode-tab active" data-php-mode="simple">Simple</button>
               <button type="button" class="mode-tab" data-php-mode="advanced">Advanced</button>
+              <button type="button" class="mode-tab" data-php-mode="details">Details</button>
             </div>
             <select id="phpini-version" aria-label="PHP version"></select>
             <button class="btn" type="button" id="phpini-reload">Reload</button>
@@ -224,7 +225,7 @@ require __DIR__ . '/includes/bootstrap.php';
           <p class="meta" id="phpini-path">Select a PHP version</p>
         </div>
 
-        <div class="grid two php-config-grid" style="margin-top:14px">
+        <div class="grid two php-config-grid php-editor-only" style="margin-top:14px">
           <div class="card">
             <div class="row-between">
               <h2>Error display</h2>
@@ -373,6 +374,31 @@ require __DIR__ . '/includes/bootstrap.php';
                 <span class="toggle-ui" aria-hidden="true"></span>
               </span>
             </label>
+          </div>
+        </div>
+
+        <div class="card php-details-only hidden" id="phpini-details" style="margin-top:14px">
+          <div class="row-between phpinfo-head">
+            <div>
+              <h2>Current runtime</h2>
+              <p class="muted" id="phpinfo-note">Live values from the selected PHP, the same data phpinfo() reports.</p>
+            </div>
+            <input type="search" id="phpinfo-search" class="phpinfo-search" placeholder="Search directives" aria-label="Search PHP directives" autocomplete="off">
+          </div>
+          <div class="phpinfo-summary" id="phpinfo-summary"></div>
+          <div class="phpinfo-ext" id="phpinfo-ext"></div>
+          <div class="log-table-wrap phpinfo-table-wrap">
+            <table class="log-table phpinfo-table">
+              <thead>
+                <tr>
+                  <th>Directive</th>
+                  <th>Current</th>
+                  <th>Global</th>
+                  <th>Access</th>
+                </tr>
+              </thead>
+              <tbody id="phpinfo-rows"></tbody>
+            </table>
           </div>
         </div>
 
@@ -594,6 +620,6 @@ require __DIR__ . '/includes/bootstrap.php';
   </div>
 
   <div class="toast" id="toast"></div>
-  <script src="assets/app.js?v=23"></script>
+  <script src="assets/app.js?v=24"></script>
 </body>
 </html>

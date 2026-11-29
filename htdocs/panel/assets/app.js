@@ -355,6 +355,7 @@ function renderStatus() {
             ? `<button class="btn danger" type="button" data-php-stop="${escapeAttr(key)}" ${stopDisabled}>Stop</button>`
             : `<button class="btn primary" type="button" data-php-start="${escapeAttr(key)}">Start</button>`}
           <button class="btn" type="button" data-php-ini="${escapeAttr(key)}">php.ini</button>
+          <button class="btn" type="button" data-php-info="${escapeAttr(key)}">Details</button>
         </div>
       </div>
       <div class="ov-php-hosts">
@@ -374,6 +375,15 @@ function renderStatus() {
     $$('#php-cards [data-php-ini]').forEach(b =>
       b.addEventListener('click', () => {
         state.phpini.version = b.dataset.phpIni;
+        state.phpini.mode = 'simple';
+        if ($('#phpini-version')) $('#phpini-version').value = b.dataset.phpIni;
+        showView('php');
+      }));
+    $$('#php-cards [data-php-info]').forEach(b =>
+      b.addEventListener('click', () => {
+        state.phpini.version = b.dataset.phpInfo;
+        state.phpini.mode = 'details';
+        if ($('#phpini-version')) $('#phpini-version').value = b.dataset.phpInfo;
         showView('php');
       }));
   }
@@ -630,7 +640,7 @@ function showView(name) {
   const titles = {
     overview: ['Overview', 'See what’s running and start what you need'],
     sites: ['Sites', 'Add domains, local folders, and PHP versions'],
-    php: ['PHP Config', 'Friendly php.ini controls — errors, limits, toggles'],
+    php: ['PHP Config', 'Edit php.ini, or read the live runtime phpinfo() reports'],
     config: ['Configuration editor', 'Edit Apache, Nginx, and PHP ini files'],
     logs: ['Logs', 'Parsed Apache, Nginx, and PHP logs by version, type, and message'],
     database: ['Database', 'Connection settings, browse schemas, and run SQL'],
@@ -1359,7 +1369,88 @@ function setPhpMode(mode) {
   state.phpini.mode = mode;
   $$('[data-php-mode]').forEach(b => b.classList.toggle('active', b.dataset.phpMode === mode));
   const adv = mode === 'advanced';
+  const details = mode === 'details';
   $$('.php-adv-only').forEach(el => el.classList.toggle('hidden', !adv));
+  $$('.php-editor-only').forEach(el => el.classList.toggle('hidden', details));
+  $$('.php-details-only').forEach(el => el.classList.toggle('hidden', !details));
+  const save = $('#phpini-save');
+  if (save) save.classList.toggle('hidden', details);
+  if (details) loadPhpInfo();
+}
+
+function phpinfoText(value) {
+  const text = value == null ? '' : String(value);
+  return text === '' ? '(empty)' : text;
+}
+
+function renderPhpInfo(data) {
+  state.phpinfo = data;
+  const runtime = data.runtime || {};
+  const note = $('#phpinfo-note');
+  if (note) {
+    const where = data.source === 'web' ? 'FastCGI' : 'php.exe';
+    note.textContent = `${data.label || 'PHP'} · ${where} · ${data.note || ''}`;
+  }
+  const summary = [
+    ['PHP version', runtime.version],
+    ['Server API', runtime.sapi],
+    ['Web server', runtime.server || '—'],
+    ['Loaded php.ini', runtime.ini],
+    ['Memory limit', runtime.memory_limit],
+    ['Max execution', runtime.max_execution_time ? `${runtime.max_execution_time} sec` : ''],
+    ['Upload max', runtime.upload_max_filesize],
+    ['Post max', runtime.post_max_size],
+    ['Timezone', runtime.timezone],
+    ['Display errors', runtime.display_errors],
+    ['Error reporting', runtime.error_reporting],
+    ['Extensions', String((runtime.extensions || []).length)],
+  ];
+  const summaryEl = $('#phpinfo-summary');
+  if (summaryEl) {
+    summaryEl.innerHTML = summary.map(([label, value]) => `
+      <div class="phpinfo-stat">
+        <span>${escapeHtml(label)}</span>
+        <strong>${escapeHtml(phpinfoText(value))}</strong>
+      </div>`).join('');
+  }
+  const extEl = $('#phpinfo-ext');
+  if (extEl) {
+    const names = runtime.extensions || [];
+    extEl.innerHTML = names.length
+      ? `<strong>Loaded extensions</strong> ${names.map(name => `<code>${escapeHtml(name)}</code>`).join('')}`
+      : '';
+  }
+  paintPhpInfoRows();
+}
+
+function paintPhpInfoRows() {
+  const body = $('#phpinfo-rows');
+  if (!body) return;
+  const q = ($('#phpinfo-search')?.value || '').trim().toLowerCase();
+  const rows = (state.phpinfo?.runtime?.settings || []).filter(row => {
+    if (!q) return true;
+    return `${row.name} ${row.local} ${row.global} ${row.access}`.toLowerCase().includes(q);
+  });
+  body.innerHTML = rows.length ? rows.map(row => `
+    <tr class="${row.differs ? 'is-diff' : ''}">
+      <td>${escapeHtml(row.name)}</td>
+      <td>${escapeHtml(phpinfoText(row.local))}</td>
+      <td>${escapeHtml(phpinfoText(row.global))}</td>
+      <td>${escapeHtml(row.access || '')}</td>
+    </tr>`).join('') : '<tr><td class="phpinfo-empty" colspan="4">No matching directives</td></tr>';
+}
+
+async function loadPhpInfo() {
+  const version = $('#phpini-version')?.value || state.phpini.version || '';
+  const seq = (state.phpinfoSeq || 0) + 1;
+  state.phpinfoSeq = seq;
+  try {
+    const data = await api('phpinfo_get', { query: { version } });
+    if (state.phpinfoSeq !== seq || state.phpini.mode !== 'details') return;
+    renderPhpInfo(data);
+  } catch (e) {
+    if (state.phpinfoSeq === seq) toast(e.message, true);
+  }
 }
 
 function syncPhpLevelUi() {
@@ -1890,6 +1981,7 @@ function bind() {
 
   // PHP Config
   $$('[data-php-mode]').forEach(b => b.addEventListener('click', () => setPhpMode(b.dataset.phpMode)));
+  $('#phpinfo-search')?.addEventListener('input', paintPhpInfoRows);
   $('#phpini-version')?.addEventListener('change', () => {
     state.phpini.version = $('#phpini-version').value;
     loadPhpIni();

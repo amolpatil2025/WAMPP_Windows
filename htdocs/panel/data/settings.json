@@ -1,6 +1,6 @@
 {
     "default_php": "8.0",
-    "web_server": "apache",
+    "web_server": "nginx",
     "php_ports": [],
     "db": {
         "host": "127.0.0.1",

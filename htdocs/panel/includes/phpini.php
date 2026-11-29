@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/phpinfo-snapshot.php';
+
 /** User-facing php.ini keys the panel can read/write. */
 const PHPINI_KEYS = [
     'display_errors',
@@ -471,5 +473,123 @@ function phpini_save(string $version, array $payload): array
         'backup' => $backup,
         'data' => $data,
         'restart_hint' => $data['restart_hint'] ?? '',
+    ];
+}
+
+function php_running_version_key(): string
+{
+    if (preg_match('/^(\d+)\.(\d+)/', PHP_VERSION, $m)) {
+        return $m[1] . '.' . $m[2];
+    }
+    return '';
+}
+
+/** Ask the FastCGI worker for that hostname. Skipped for the PHP handling this request. */
+function phpinfo_fetch_web(string $host): ?array
+{
+    $host = str_replace(["\r", "\n"], '', $host);
+    if ($host === '') {
+        return null;
+    }
+    $context = stream_context_create([
+        'http' => [
+            'method' => 'GET',
+            'timeout' => 3,
+            'header' => "Host: {$host}\r\nAccept: application/json\r\nConnection: close\r\n",
+            'ignore_errors' => true,
+        ],
+    ]);
+    $body = @file_get_contents('http://127.0.0.1/panel/cli/php-info-json.php', false, $context);
+    if (!is_string($body) || $body === '') {
+        return null;
+    }
+    $data = json_decode($body, true);
+    if (!is_array($data) || !isset($data['version'], $data['settings']) || !is_array($data['settings'])) {
+        return null;
+    }
+    return $data;
+}
+
+function phpinfo_fetch_cli(string $dir): ?array
+{
+    $php = $dir . DIRECTORY_SEPARATOR . 'php.exe';
+    $script = PANEL_ROOT . '/cli/php-info-json.php';
+    if (!is_file($php) || !is_file($script)) {
+        return null;
+    }
+    $command = escapeshellarg($php) . ' -c ' . escapeshellarg($dir) . ' ' . escapeshellarg($script);
+    $descriptor = [
+        0 => ['pipe', 'r'],
+        1 => ['pipe', 'w'],
+        2 => ['pipe', 'w'],
+    ];
+    $proc = proc_open($command, $descriptor, $pipes, $dir, null, ['bypass_shell' => true]);
+    if (!is_resource($proc)) {
+        return null;
+    }
+    fclose($pipes[0]);
+    $stdout = stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    proc_close($proc);
+    $data = json_decode((string)$stdout, true);
+    if (!is_array($data) || !isset($data['version'], $data['settings']) || !is_array($data['settings'])) {
+        return null;
+    }
+    return $data;
+}
+
+/**
+ * Current phpinfo() data for an installed PHP version.
+ * The version serving this panel is read in-process. Others are read from their FastCGI worker.
+ *
+ * @return array<string, mixed>
+ */
+function phpinfo_get(string $version): array
+{
+    if (!isset(PHP_VERSIONS[$version])) {
+        return ['ok' => false, 'message' => 'Unknown PHP version'];
+    }
+    $meta = PHP_VERSIONS[$version];
+    $listenerUp = port_listening((int)$meta['port']);
+    $snap = null;
+    $source = 'cli';
+    $note = '';
+
+    if ($version === php_running_version_key() && PHP_SAPI !== 'cli') {
+        $snap = phpinfo_snapshot();
+        $source = 'web';
+        $note = 'Live FastCGI values for this request. They match phpinfo() and can differ from php.ini until this PHP is restarted.';
+    } elseif ($listenerUp) {
+        $host = (string)($meta['hosts'][0] ?? '');
+        $snap = phpinfo_fetch_web($host);
+        if ($snap !== null) {
+            $source = 'web';
+            $note = 'Live FastCGI values from ' . $host . '. They match phpinfo() on that host.';
+        }
+    }
+
+    if ($snap === null) {
+        $snap = phpinfo_fetch_cli((string)$meta['dir']);
+        $source = 'cli';
+        $note = $listenerUp
+            ? 'Read with php.exe because the web probe did not respond. CLI limits can differ from FastCGI.'
+            : 'This PHP listener is stopped. Values come from php.exe and php.ini, not a running FastCGI worker.';
+    }
+
+    if ($snap === null) {
+        return ['ok' => false, 'message' => 'Could not read the PHP runtime for ' . $meta['label']];
+    }
+
+    return [
+        'ok' => true,
+        'version' => $version,
+        'label' => $meta['label'],
+        'port' => (int)$meta['port'],
+        'folder' => $meta['folder'],
+        'listener' => $listenerUp,
+        'source' => $source,
+        'note' => $note,
+        'runtime' => $snap,
     ];
 }

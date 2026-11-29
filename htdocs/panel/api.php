@@ -663,6 +663,14 @@ try {
                 'data' => sites_overview(),
             ]);
 
+        case 'phpinfo_get':
+            $ver = (string)($_GET['version'] ?? '');
+            if ($ver === '') {
+                $ver = default_php_version();
+            }
+            $info = phpinfo_get($ver);
+            json_out($info, !empty($info['ok']) ? 200 : 400);
+
         case 'phpini_get':
             $ver = (string)($_GET['version'] ?? '');
             if ($ver === '') {
