@@ -298,9 +298,28 @@ function regenerate_sites_vhosts(?array $sites = null): array
     }
     $check = run_cmd('"' . APACHE_BIN . '" -t');
     $syntax = stripos($check['output'], 'Syntax OK') !== false;
+    if (!$syntax) {
+        return [
+            'ok' => false,
+            'message' => 'Vhost written but Apache syntax failed',
+            'apache_test' => $check['output'],
+            'path' => SITES_VHOST_FILE,
+        ];
+    }
+    $nginx = function_exists('regenerate_nginx_stack')
+        ? regenerate_nginx_stack(true, $sites)
+        : ['ok' => true, 'message' => ''];
+    if (empty($nginx['ok'])) {
+        return [
+            'ok' => false,
+            'message' => $nginx['message'] ?? 'Nginx config rejected the sites',
+            'apache_test' => $nginx['detail'] ?? '',
+            'path' => $nginx['path'] ?? NGINX_GENERATED,
+        ];
+    }
     return [
-        'ok' => $syntax,
-        'message' => $syntax ? 'Sites vhost regenerated' : 'Vhost written but Apache syntax failed',
+        'ok' => true,
+        'message' => 'Sites regenerated for Apache and Nginx',
         'apache_test' => $check['output'],
         'path' => SITES_VHOST_FILE,
     ];
@@ -665,11 +684,14 @@ function upsert_site(array $input, ?string $id = null): array
 
     start_php_version($site['php']);
     $hosts = sync_windows_hosts($sites);
-    $restart = restart_apache_process(true);
+    $restart = function_exists('restart_active_web_server')
+        ? restart_active_web_server(true)
+        : restart_apache_process(true);
+    $engine = function_exists('web_server_mode') && web_server_mode() === 'nginx' ? 'Nginx' : 'Apache';
 
     return [
         'ok' => true,
-        'message' => ($id ? 'Site updated' : 'Site created') . ' · ' . $site['domain'],
+        'message' => ($id ? 'Site updated' : 'Site created') . ' · ' . $site['domain'] . ' · ' . $engine . ' reloads shortly',
         'site' => $site,
         'hosts' => $hosts,
         'restart' => $restart,
@@ -695,7 +717,11 @@ function delete_site(string $id): array
     save_custom_sites($next);
     $vhost = regenerate_sites_vhosts();
     $hosts = sync_windows_hosts($next);
-    restart_apache_process(true);
+    if (function_exists('restart_active_web_server')) {
+        restart_active_web_server(true);
+    } else {
+        restart_apache_process(true);
+    }
     return [
         'ok' => true,
         'message' => 'Deleted ' . ($removed['domain'] ?? $id),

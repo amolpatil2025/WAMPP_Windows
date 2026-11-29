@@ -1,4 +1,4 @@
-# Stop this install: Apache, every PHP listener, Mailpit, and FTP.
+# Stop this install: Apache or Nginx, every PHP listener, Mailpit, and FTP.
 # MySQL is not part of this folder, so it is left running.
 $ErrorActionPreference = 'SilentlyContinue'
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -19,6 +19,20 @@ function Stop-Port([int]$Port) {
 }
 
 & taskkill.exe /F /T /IM httpd.exe 2>$null | Out-Null
+
+$rootLower = $Root.TrimEnd('\').ToLower()
+$nginx = Join-Path $Root 'nginx_server\nginx.exe'
+$nginxPrefix = Join-Path $Root 'nginx_server'
+if (Test-Path -LiteralPath $nginx) {
+  & $nginx -p $nginxPrefix -c 'conf/nginx.conf' -s quit 2>$null | Out-Null
+  Start-Sleep -Milliseconds 400
+}
+Get-CimInstance Win32_Process -Filter "Name = 'nginx.exe'" | ForEach-Object {
+  $path = [string]$_.ExecutablePath
+  if ($path -and $path.ToLower().StartsWith($rootLower)) {
+    Stop-Pid ([int]$_.ProcessId)
+  }
+}
 
 Stop-Port 1025
 Stop-Port 8025
@@ -46,7 +60,6 @@ if (Test-Path -LiteralPath $runtime) {
   } catch {}
 }
 
-$rootLower = $Root.TrimEnd('\').ToLower()
 Get-CimInstance Win32_Process -Filter "Name = 'php-cgi.exe' OR Name = 'php.exe' OR Name = 'mailpit.exe'" | ForEach-Object {
   $path = [string]$_.ExecutablePath
   if ($path -and $path.ToLower().StartsWith($rootLower)) {
@@ -54,4 +67,4 @@ Get-CimInstance Win32_Process -Filter "Name = 'php-cgi.exe' OR Name = 'php.exe' 
   }
 }
 
-Write-Output 'Stopped Apache, PHP, Mailpit, and FTP.'
+Write-Output 'Stopped the web server, PHP, Mailpit, and FTP.'

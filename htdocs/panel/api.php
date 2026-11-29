@@ -71,17 +71,24 @@ try {
             if (!$applied['ok']) {
                 json_out(['ok' => false, 'message' => $applied['message'], 'detail' => $applied['apache_test'] ?? ''], 400);
             }
+            $nginxApplied = regenerate_nginx_stack(true);
+            if (web_server_mode() === 'nginx' && empty($nginxApplied['ok'])) {
+                json_out(['ok' => false, 'message' => $nginxApplied['message'] ?? 'Nginx config rejected the default PHP', 'detail' => $nginxApplied['detail'] ?? ''], 400);
+            }
             // Ensure default listener is up
             start_php_version($ver);
-            $restart = restart_apache_process(true);
+            $restart = restart_active_web_server(true);
+            $engine = web_server_mode() === 'nginx' ? 'Nginx' : 'Apache';
             json_out([
                 'ok' => true,
-                'message' => $applied['message'] . ' · Apache will reload in ~2s',
+                'message' => $applied['message'] . ' · ' . $engine . ' will reload in ~2s',
                 'data' => service_status(),
             ]);
 
         case 'start_apache':
-            // Default PHP is paired with Apache for localhost
+            remember_web_server('apache');
+            nginx_stop();
+            // Default PHP is paired with the web server for localhost
             start_php_version(default_php_version());
             if (process_running('httpd.exe')) {
                 json_out(['ok' => true, 'message' => 'Apache already running', 'data' => service_status()]);
@@ -119,11 +126,61 @@ try {
             }
             start_mailpit();
             start_ftp();
-            $restart = restart_apache_process();
+            $restart = restart_active_web_server(true);
             if (!$restart['ok']) {
                 json_out(['ok' => false, 'message' => $restart['message'], 'detail' => $restart['detail'] ?? ''], 400);
             }
-            json_out(['ok' => true, 'message' => 'Stack restarted (default PHP kept)', 'data' => service_status()]);
+            $engine = web_server_mode() === 'nginx' ? 'Nginx' : 'Apache';
+            json_out(['ok' => true, 'message' => 'Stack restarted (' . $engine . ', default PHP kept)', 'data' => service_status()]);
+
+        case 'start_nginx':
+            if (process_running('httpd.exe')) {
+                $r = switch_web_server('nginx');
+            } else {
+                remember_web_server('nginx');
+                start_php_version(default_php_version());
+                $r = nginx_start();
+            }
+            json_out(['ok' => $r['ok'], 'message' => $r['message'], 'detail' => $r['detail'] ?? '', 'data' => service_status()], $r['ok'] ? 200 : 400);
+
+        case 'stop_nginx':
+            $r = nginx_stop();
+            json_out(['ok' => $r['ok'], 'message' => $r['message'], 'data' => service_status()], $r['ok'] ? 200 : 400);
+
+        case 'restart_nginx':
+            remember_web_server('nginx');
+            $r = restart_active_web_server(true);
+            json_out(['ok' => $r['ok'], 'message' => $r['message'], 'detail' => $r['detail'] ?? '', 'data' => service_status()], $r['ok'] ? 200 : 400);
+
+        case 'reload_nginx':
+            remember_web_server('nginx');
+            $r = nginx_reload();
+            json_out(['ok' => $r['ok'], 'message' => $r['message'], 'detail' => $r['detail'] ?? '', 'data' => service_status()], $r['ok'] ? 200 : 400);
+
+        case 'test_nginx':
+            $gen = regenerate_nginx_stack(true);
+            json_out([
+                'ok' => !empty($gen['ok']),
+                'message' => $gen['message'] ?? 'Nginx test finished',
+                'detail' => $gen['detail'] ?? '',
+            ], !empty($gen['ok']) ? 200 : 400);
+
+        case 'set_web_server':
+            if ($method !== 'POST') {
+                json_out(['ok' => false, 'message' => 'POST required'], 405);
+            }
+            $body = json_decode(file_get_contents('php://input') ?: '{}', true) ?: [];
+            $server = strtolower((string)($body['server'] ?? ''));
+            if (!in_array($server, ['apache', 'nginx'], true)) {
+                json_out(['ok' => false, 'message' => 'Choose apache or nginx'], 400);
+            }
+            $r = switch_web_server($server);
+            json_out([
+                'ok' => $r['ok'],
+                'message' => $r['message'],
+                'detail' => $r['detail'] ?? '',
+                'data' => service_status(),
+            ], $r['ok'] ? 200 : 400);
 
         case 'start_mail':
             $r = start_mailpit();
@@ -331,6 +388,20 @@ try {
             $check = ['output' => ''];
             if (strpos($id, 'httpd') === 0 || $id === 'php-fpm') {
                 $check = run_cmd('"' . APACHE_BIN . '" -t');
+            }
+            if ($id === 'nginx') {
+                $nginxCheck = nginx_test();
+                if (empty($nginxCheck['ok'])) {
+                    if (is_file($backup)) {
+                        @copy($backup, $path);
+                    }
+                    json_out([
+                        'ok' => false,
+                        'message' => $nginxCheck['message'] ?? 'Nginx rejected the configuration',
+                        'detail' => $nginxCheck['detail'] ?? '',
+                    ], 400);
+                }
+                $check['output'] = $nginxCheck['detail'] ?? '';
             }
             json_out([
                 'ok' => true,

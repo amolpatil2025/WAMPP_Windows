@@ -20,8 +20,32 @@ If fso.FileExists(SCRIPTS & "\start-ftp-silent.vbs") Then
   WshShell.Run "wscript //B //Nologo """ & SCRIPTS & "\start-ftp-silent.vbs""", 0, False
 End If
 
-StartApacheWithRetry
+If WebServerMode() = "nginx" Then
+  WshShell.Run "cmd /c taskkill /F /IM httpd.exe >nul 2>&1", 0, True
+  WshShell.Run "wscript //B //Nologo """ & SCRIPTS & "\start-nginx-silent.vbs""", 0, False
+Else
+  StopOurNginx
+  StartApacheWithRetry
+End If
 WScript.Quit 0
+
+Function WebServerMode()
+  Dim raw, mode
+  WebServerMode = "apache"
+  raw = ReadAllText(WEB & "\htdocs\panel\data\settings.json")
+  If raw = "" Then Exit Function
+  mode = LCase(JsonString(raw, "web_server"))
+  If mode = "nginx" Then WebServerMode = "nginx"
+End Function
+
+Sub StopOurNginx
+  Dim nginx, prefix
+  nginx = WEB & "\nginx_server\nginx.exe"
+  prefix = WEB & "\nginx_server"
+  If fso.FileExists(nginx) Then
+    WshShell.Run """" & nginx & """ -p """ & prefix & """ -c conf/nginx.conf -s quit", 0, True
+  End If
+End Sub
 
 Sub StartDefaultPhp
   Dim raw, key, slice, dir, port

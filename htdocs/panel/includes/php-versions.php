@@ -108,6 +108,7 @@ function panel_settings_raw(): array
 {
     $defaults = [
         'default_php' => '8.4',
+        'web_server' => 'apache',
         'php_ports' => [],
         'db' => [
             'host' => '127.0.0.1',
@@ -183,6 +184,10 @@ function build_php_config_files(array $versions): array
             'label' => 'Apache PHP version hosts',
             'path' => PHP_VERSIONS_VHOST,
         ],
+        'nginx' => [
+            'label' => 'Nginx nginx.conf',
+            'path' => NGINX_CONF,
+        ],
     ];
     foreach ($versions as $key => $meta) {
         $id = php_log_id($key);
@@ -203,6 +208,14 @@ function build_php_log_sources(array $versions): array
             'kinds' => [
                 'error' => ['label' => 'Error', 'path' => APACHE_ROOT . '/logs/error_log', 'format' => 'apache_error'],
                 'access' => ['label' => 'Access', 'path' => APACHE_ROOT . '/logs/access_log', 'format' => 'apache_access'],
+            ],
+        ],
+        'nginx' => [
+            'label' => 'Nginx',
+            'domains' => ['*'],
+            'kinds' => [
+                'error' => ['label' => 'Error', 'path' => NGINX_ROOT . '/logs/error.log', 'format' => 'nginx_error'],
+                'access' => ['label' => 'Access', 'path' => NGINX_ROOT . '/logs/access.log', 'format' => 'nginx_access'],
             ],
         ],
         'default' => [
@@ -334,6 +347,9 @@ function php_refresh_catalog(bool $writeRuntime = true): array
     regenerate_php_version_vhosts($versions);
     if ($writeRuntime) {
         write_php_runtime_file($versions);
+    }
+    if (function_exists('regenerate_nginx_stack')) {
+        regenerate_nginx_stack(false);
     }
     return $versions;
 }

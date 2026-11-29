@@ -157,25 +157,123 @@ function Stop-PhpOthers {
   }
 }
 
-function Stop-Apache {
-  Start-Process -FilePath 'taskkill.exe' -ArgumentList @('/F', '/IM', 'httpd.exe') -WindowStyle Hidden -Wait
-  # Default PHP only serves via Apache — stop it too
-  Stop-PhpVersion (Get-DefaultPhp) -ForceDefault
+function Get-WebServerMode {
+  $path = Join-Path $WebRoot 'htdocs\panel\data\settings.json'
+  if (Test-Path -LiteralPath $path) {
+    try {
+      $j = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
+      if ([string]$j.web_server -eq 'nginx') { return 'nginx' }
+    } catch {}
+  }
+  return 'apache'
 }
 
-function Start-Apache {
-  # Bring default PHP back with Apache
-  Start-PhpVersion (Get-DefaultPhp)
-  if (Test-Port 80) { return }
+function Set-WebServerMode([string]$Mode) {
+  if ($Mode -ne 'nginx') { $Mode = 'apache' }
+  $path = Join-Path $WebRoot 'htdocs\panel\data\settings.json'
+  if (-not (Test-Path -LiteralPath $path)) { return }
+  $raw = [System.IO.File]::ReadAllText($path)
+  if ($raw -match '"web_server"') {
+    $raw = [regex]::Replace($raw, '"web_server"\s*:\s*"[^"]*"', ('"web_server": "' + $Mode + '"'), 1)
+  } else {
+    $raw = [regex]::Replace($raw, '\{', ('{' + "`r`n" + '    "web_server": "' + $Mode + '",'), 1)
+  }
+  [System.IO.File]::WriteAllText($path, $raw)
+}
+
+function Wait-PortFree([int]$Port) {
+  for ($i = 0; $i -lt 12; $i++) {
+    if (-not (Test-Port $Port)) { return $true }
+    Start-Sleep -Milliseconds 250
+  }
+  return -not (Test-Port $Port)
+}
+
+function Test-ApacheUp {
+  return ($null -ne (Get-Process -Name httpd -ErrorAction SilentlyContinue)) -and (Test-Port 80)
+}
+
+function Stop-ApacheServer {
+  $wasUp = Test-ApacheUp
+  Start-Process -FilePath 'taskkill.exe' -ArgumentList @('/F', '/IM', 'httpd.exe') -WindowStyle Hidden -Wait
+  if ($wasUp) { Wait-PortFree 80 | Out-Null }
+}
+
+function Start-ApacheServer {
+  Set-WebServerMode 'apache'
+  if (Test-OurNginx) { Stop-NginxServer }
+  if (Test-ApacheUp) { return }
+  if (-not (Wait-PortFree 80)) { return }
   $vbs = Join-Path $WebRoot 'scripts\start-httpd-silent.vbs'
-  if (Test-Path $vbs) {
+  if (Test-Path -LiteralPath $vbs) {
     Start-Process -FilePath 'wscript.exe' -ArgumentList @('//B', '//Nologo', "`"$vbs`"") -WindowStyle Hidden
     return
   }
   $httpd = Join-Path $WebRoot 'Apache24\bin\httpd.exe'
-  if (Test-Path $httpd) {
+  if (Test-Path -LiteralPath $httpd) {
     Start-Hidden "`"$httpd`" -d `"$WebRoot\Apache24`""
   }
+}
+
+function Restart-ApacheServer {
+  Stop-ApacheServer
+  Start-Sleep -Milliseconds 500
+  Start-ApacheServer
+}
+
+function Stop-NginxServer {
+  $wasUp = Test-OurNginx
+  if (-not $wasUp) { return }
+  $nginx = Join-Path $WebRoot 'nginx_server\nginx.exe'
+  $prefix = Join-Path $WebRoot 'nginx_server'
+  if (Test-Path -LiteralPath $nginx) {
+    Start-Process -FilePath $nginx -ArgumentList @('-p', $prefix, '-c', 'conf/nginx.conf', '-s', 'quit') -WindowStyle Hidden -Wait
+    Start-Sleep -Milliseconds 400
+  }
+  if (Test-OurNginx) {
+    $pidFile = Join-Path $WebRoot 'nginx_server\logs\nginx.pid'
+    $procId = 0
+    if (Test-Path -LiteralPath $pidFile) {
+      [void][int]::TryParse((Get-Content -LiteralPath $pidFile -Raw).Trim(), [ref]$procId)
+    }
+    if ($procId -gt 0) {
+      Start-Process -FilePath 'taskkill.exe' -ArgumentList @('/F', '/T', '/PID', "$procId") -WindowStyle Hidden -Wait
+    }
+  }
+  Wait-PortFree 80 | Out-Null
+}
+
+function Start-NginxServer {
+  Set-WebServerMode 'nginx'
+  if (Test-ApacheUp) { Stop-ApacheServer }
+  if ((Test-OurNginx) -and (Test-Port 80)) { return }
+  if (-not (Wait-PortFree 80)) { return }
+  $vbs = Join-Path $WebRoot 'scripts\start-nginx-silent.vbs'
+  if (Test-Path -LiteralPath $vbs) {
+    Start-Process -FilePath 'wscript.exe' -ArgumentList @('//B', '//Nologo', "`"$vbs`"") -WindowStyle Hidden
+    return
+  }
+  $nginx = Join-Path $WebRoot 'nginx_server\nginx.exe'
+  $prefix = Join-Path $WebRoot 'nginx_server'
+  if (Test-Path -LiteralPath $nginx) {
+    Start-Hidden "`"$nginx`" -p `"$prefix`" -c conf/nginx.conf"
+  }
+}
+
+function Restart-NginxServer {
+  Stop-NginxServer
+  Start-Sleep -Milliseconds 500
+  Start-NginxServer
+}
+
+function Start-WebWithDefaultPhp {
+  Start-PhpVersion (Get-DefaultPhp)
+  if ((Get-WebServerMode) -eq 'nginx') { Start-NginxServer } else { Start-ApacheServer }
+}
+
+function Stop-WebWithDefaultPhp {
+  if ((Get-WebServerMode) -eq 'nginx') { Stop-NginxServer } else { Stop-ApacheServer }
+  Stop-PhpVersion (Get-DefaultPhp) -ForceDefault
 }
 
 function Start-Mailpit {
@@ -224,9 +322,21 @@ function Stop-Ftp {
   }
 }
 
+function Test-OurNginx {
+  $pidFile = Join-Path $WebRoot 'nginx_server\logs\nginx.pid'
+  if (-not (Test-Path -LiteralPath $pidFile)) { return $false }
+  $procId = 0
+  if (-not [int]::TryParse((Get-Content -LiteralPath $pidFile -Raw).Trim(), [ref]$procId)) { return $false }
+  if ($procId -lt 1) { return $false }
+  $proc = Get-Process -Id $procId -ErrorAction SilentlyContinue
+  return $null -ne $proc -and $proc.ProcessName -eq 'nginx'
+}
+
 function Get-StatusText {
   $parts = @()
-  $parts += if (Test-Port 80) { 'Apache: ON' } else { 'Apache: OFF' }
+  if (Test-OurNginx -and (Test-Port 80)) { $parts += 'Nginx: ON' }
+  elseif (Test-Port 80) { $parts += 'Apache: ON' }
+  else { $parts += 'Web: OFF' }
   $parts += if (Test-Port (Get-FtpPort)) { 'FTP:ON' } else { 'FTP:OFF' }
   $parts += if (Test-Port 1025) { 'Mail:ON' } else { 'Mail:OFF' }
   $map = Get-PhpMap
@@ -297,17 +407,20 @@ Add-MenuItem 'Open localhost' { Open-AppWindow -Url 'http://localhost/' -Profile
 Add-MenuItem 'Open Mail inbox' { Open-AppWindow -Url 'http://127.0.0.1:8025/' -ProfileName 'WebStackMailApp' } | Out-Null
 Add-MenuItem 'Open panel in browser' { Start-Process $PanelUrl } | Out-Null
 Add-Separator
-Add-MenuItem 'Start All (Apache + default PHP + Mail + FTP)' { Start-StackSilent; Start-Sleep -Seconds 1; Update-Tray } | Out-Null
-Add-MenuItem 'Stop All (Apache + PHP + Mail + FTP)' { Stop-AllServices; Update-Tray } | Out-Null
+Add-MenuItem 'Start All (web server + default PHP + Mail + FTP)' { Start-StackSilent; Start-Sleep -Seconds 1; Update-Tray } | Out-Null
+Add-MenuItem 'Stop All (web server + PHP + Mail + FTP)' { Stop-AllServices; Update-Tray } | Out-Null
+Add-Separator
+$itemStartApache = Add-MenuItem 'Start Apache' { Start-ApacheServer; Start-Sleep -Seconds 1; Update-Tray }
+$itemStopApache = Add-MenuItem 'Stop Apache' { Stop-ApacheServer; Update-Tray }
+$itemRestartApache = Add-MenuItem 'Restart Apache' { Restart-ApacheServer; Start-Sleep -Seconds 1; Update-Tray }
+$itemStartNginx = Add-MenuItem 'Start Nginx' { Start-NginxServer; Start-Sleep -Seconds 1; Update-Tray }
+$itemStopNginx = Add-MenuItem 'Stop Nginx' { Stop-NginxServer; Update-Tray }
+$itemRestartNginx = Add-MenuItem 'Restart Nginx' { Restart-NginxServer; Start-Sleep -Seconds 1; Update-Tray }
+Add-Separator
+$itemStartWebPhp = Add-MenuItem 'Start Apache + PHP (default)' { Start-WebWithDefaultPhp; Start-Sleep -Seconds 1; Update-Tray }
+$itemStopWebPhp = Add-MenuItem 'Stop Apache + PHP (default)' { Stop-WebWithDefaultPhp; Update-Tray }
+Add-Separator
 Add-MenuItem 'Stop PHP (keep default)' { Stop-PhpOthers; Update-Tray } | Out-Null
-Add-MenuItem 'Stop Apache' { Stop-Apache; Update-Tray } | Out-Null
-Add-MenuItem 'Restart Apache' {
-  Stop-Apache
-  Start-Sleep -Milliseconds 800
-  Start-Apache
-  Start-Sleep -Seconds 1
-  Update-Tray
-} | Out-Null
 Add-MenuItem 'Start Mailpit' { Start-Mailpit; Start-Sleep -Milliseconds 600; Update-Tray } | Out-Null
 Add-MenuItem 'Stop Mailpit' { Stop-Mailpit; Update-Tray } | Out-Null
 Add-MenuItem 'Start FTP' { Start-Ftp; Start-Sleep -Milliseconds 600; Update-Tray } | Out-Null
@@ -342,6 +455,27 @@ function Update-Tray {
   $notify.Text = $text
   $statusItem.Text = Get-StatusText
   $default = Get-DefaultPhp
+  $mode = Get-WebServerMode
+  $serverName = if ($mode -eq 'nginx') { 'Nginx' } else { 'Apache' }
+  $apacheUp = Test-ApacheUp
+  $nginxUp = (Test-OurNginx) -and (Test-Port 80)
+  $apacheInstalled = Test-Path -LiteralPath (Join-Path $WebRoot 'Apache24\bin\httpd.exe')
+  $nginxInstalled = Test-Path -LiteralPath (Join-Path $WebRoot 'nginx_server\nginx.exe')
+  $itemStartApache.Enabled = $apacheInstalled -and -not $apacheUp
+  $itemStopApache.Enabled = $apacheUp
+  $itemRestartApache.Enabled = $apacheInstalled
+  $itemStartNginx.Enabled = $nginxInstalled -and -not $nginxUp
+  $itemStopNginx.Enabled = $nginxUp
+  $itemRestartNginx.Enabled = $nginxInstalled
+  $phpPort = 0
+  $phpMap = Get-PhpMap
+  if ($phpMap.ContainsKey($default)) { $phpPort = [int]$phpMap[$default].Port }
+  $phpUp = ($phpPort -gt 0) -and (Test-Port $phpPort)
+  $serverUp = if ($mode -eq 'nginx') { $nginxUp } else { $apacheUp }
+  $itemStartWebPhp.Text = "Start $serverName + PHP $default"
+  $itemStopWebPhp.Text = "Stop $serverName + PHP $default"
+  $itemStartWebPhp.Enabled = -not ($serverUp -and $phpUp)
+  $itemStopWebPhp.Enabled = $serverUp -or $phpUp
   foreach ($key in $phpStopItems.Keys) {
     $item = $phpStopItems[$key]
     $item.Enabled = ($default -ne $key)
@@ -359,7 +493,7 @@ $timer.Start()
 Start-StackSilent
 Start-Sleep -Seconds 3
 if (-not (Test-Port 80)) {
-  Start-Apache
+  if ((Get-WebServerMode) -eq 'nginx') { Start-NginxServer } else { Start-ApacheServer }
   Start-Sleep -Seconds 2
 }
 Update-Tray

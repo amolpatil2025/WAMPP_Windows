@@ -8,6 +8,7 @@ const state = {
   page: 1,
   logs: {
     source: 'apache',
+    pinned: false,
     kind: 'error',
     domain: 'all',
     entries: [],
@@ -82,8 +83,10 @@ function overviewHealth(s) {
   const phpEntries = Object.values(s.php || {});
   const phpUp = phpEntries.filter(p => p.up).length;
   const phpTotal = phpEntries.length;
+  const webMode = s.web_server === 'nginx' ? 'nginx' : 'apache';
+  const webUp = webMode === 'nginx' ? !!s.nginx?.up : !!s.apache?.up;
   const checks = [
-    { key: 'apache', ok: !!s.apache?.up, label: 'Apache' },
+    { key: webMode, ok: webUp, label: webMode === 'nginx' ? 'Nginx' : 'Apache' },
     { key: 'mysql', ok: !!s.mysql?.up, label: 'MySQL', optional: true },
     { key: 'mail', ok: !!s.mail?.up, label: 'Mail', optional: !s.mail?.installed },
     { key: 'ftp', ok: !!s.ftp?.up, label: 'FTP', optional: !s.ftp?.installed },
@@ -166,17 +169,18 @@ function renderStatus() {
 
   const startNeeded = $('#ov-start-needed');
   if (startNeeded) {
-    const needApache = !s.apache?.up;
+    const webMode = s.web_server === 'nginx' ? 'nginx' : 'apache';
+    const needWeb = webMode === 'nginx' ? !s.nginx?.up : !s.apache?.up;
     const needMail = s.mail?.installed !== false && !s.mail?.up;
     const needFtp = s.ftp?.installed !== false && !s.ftp?.up;
     const needPhp = Object.values(s.php || {}).some(p => !p.up);
-    const show = needApache || needMail || needFtp || needPhp;
+    const show = needWeb || needMail || needFtp || needPhp;
     startNeeded.hidden = !show;
     startNeeded.textContent = 'Start stopped services';
     startNeeded.onclick = async () => {
       try {
         setBusy(startNeeded, true);
-        if (needApache) await api('start_apache');
+        if (needWeb) await api(webMode === 'nginx' ? 'start_nginx' : 'start_apache');
         if (needMail) await api('start_mail');
         if (needFtp) await api('start_ftp');
         if (needPhp) await api('start_php');
@@ -190,6 +194,11 @@ function renderStatus() {
     };
   }
 
+  renderServerSwitch(s);
+  if (!state.logs.pinned && s.web_server === 'nginx') {
+    state.logs.source = 'nginx';
+  }
+
   fillPhpSelects(s);
 
   if (s.php_download?.active || s.php_download?.status === 'done' || s.php_download?.status === 'error') {
@@ -198,21 +207,43 @@ function renderStatus() {
 
   const mail = s.mail || {};
   const ftp = s.ftp || {};
+  const webMode = s.web_server === 'nginx' ? 'nginx' : 'apache';
+  const nginxInstalled = s.nginx?.installed !== false;
+  const webService = webMode === 'nginx'
+    ? {
+        id: 'nginx',
+        name: 'Nginx',
+        desc: nginxInstalled ? 'Web server for your sites' : 'nginx_server/nginx.exe is missing',
+        up: !!s.nginx?.up,
+        detail: 'Port 80 · FastCGI PHP',
+        actions: !nginxInstalled
+          ? []
+          : s.nginx?.up
+            ? [
+                { action: 'reload_nginx', label: 'Reload' },
+                { action: 'test_nginx', label: 'Test config' },
+                { action: 'restart_nginx', label: 'Restart', className: 'warn' },
+                { action: 'stop_nginx', label: 'Stop', className: 'danger' },
+              ]
+            : [{ action: 'start_nginx', label: 'Start', className: 'primary' }],
+        links: [{ href: 'http://localhost/', label: 'Open localhost' }, { goto: 'logs', label: 'Logs' }],
+      }
+    : {
+        id: 'apache',
+        name: 'Apache',
+        desc: 'Web server for your sites',
+        up: !!s.apache?.up,
+        detail: `Port ${s.apache?.port || 80}`,
+        actions: s.apache?.up
+          ? [
+              { action: 'restart_apache', label: 'Restart', className: 'warn' },
+              { action: 'stop_apache', label: 'Stop', className: 'danger' },
+            ]
+          : [{ action: 'start_apache', label: 'Start', className: 'primary' }],
+        links: [{ href: 'http://localhost/', label: 'Open localhost' }],
+      };
   const services = [
-    {
-      id: 'apache',
-      name: 'Apache',
-      desc: 'Web server for your sites',
-      up: !!s.apache?.up,
-      detail: `Port ${s.apache?.port || 80}`,
-      actions: s.apache?.up
-        ? [
-            { action: 'restart_apache', label: 'Restart', className: 'warn' },
-            { action: 'stop_apache', label: 'Stop', className: 'danger' },
-          ]
-        : [{ action: 'start_apache', label: 'Start', className: 'primary' }],
-      links: [{ href: 'http://localhost/', label: 'Open localhost' }],
-    },
+    webService,
     {
       id: 'mysql',
       name: 'MySQL',
@@ -600,8 +631,8 @@ function showView(name) {
     overview: ['Overview', 'See what’s running and start what you need'],
     sites: ['Sites', 'Add domains, local folders, and PHP versions'],
     php: ['PHP Config', 'Friendly php.ini controls — errors, limits, toggles'],
-    config: ['Configuration editor', 'Edit Apache and PHP ini files'],
-    logs: ['Logs', 'Parsed Apache / PHP logs by version, type, and message'],
+    config: ['Configuration editor', 'Edit Apache, Nginx, and PHP ini files'],
+    logs: ['Logs', 'Parsed Apache, Nginx, and PHP logs by version, type, and message'],
     database: ['Database', 'Connection settings, browse schemas, and run SQL'],
     ftp: ['FTP', 'Plain FTP into folders inside this stack'],
     files: ['Files', 'Browse and edit files under this install'],
@@ -810,7 +841,40 @@ function formatBytes(n) {
   return (n / (1024 * 1024)).toFixed(1) + ' MB';
 }
 
+function renderServerSwitch(s) {
+  const mode = s?.web_server === 'nginx' ? 'nginx' : 'apache';
+  $$('#server-switch [data-web-server]').forEach(btn => {
+    const on = btn.dataset.webServer === mode;
+    btn.classList.toggle('primary', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    if (btn.dataset.webServer === 'nginx') {
+      btn.disabled = s?.nginx?.installed === false;
+    }
+  });
+}
+
+async function switchWebServer(server, btn) {
+  const current = state.status?.web_server === 'nginx' ? 'nginx' : 'apache';
+  const up = server === 'nginx' ? !!state.status?.nginx?.up : !!state.status?.apache?.up;
+  const label = server === 'nginx' ? 'Nginx' : 'Apache';
+  if (current === server && up) {
+    toast(label + ' is already serving port 80');
+    return;
+  }
+  if (!confirm('Use ' + label + ' on port 80? The other server stops, then this page reloads.')) return;
+  try {
+    setBusy(btn, true);
+    const data = await api('set_web_server', { body: { server } });
+    toast(data.message || 'Switching…');
+    setTimeout(() => location.reload(), 3500);
+  } catch (e) {
+    toast(e.message, true);
+    setBusy(btn, false);
+  }
+}
+
 function setLogSource(source) {
+  state.logs.pinned = true;
   state.logs.source = source;
   state.logs.domain = 'all';
   $$('#log-source-tabs .log-tab').forEach(b => b.classList.toggle('active', b.dataset.source === source));
@@ -1770,6 +1834,9 @@ function bind() {
     b.addEventListener('click', () => showView(b.dataset.view));
   });
   $$('[data-action]').forEach(b => b.addEventListener('click', () => runAction(b.dataset.action, b)));
+  $$('#server-switch [data-web-server]').forEach(btn => {
+    btn.addEventListener('click', () => switchWebServer(btn.dataset.webServer, btn));
+  });
   $('#config-select').addEventListener('change', loadConfig);
   $('#save-config').addEventListener('click', () => saveConfig($('#save-config')));
   $('#reload-config').addEventListener('click', loadConfig);

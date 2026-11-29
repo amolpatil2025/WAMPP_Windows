@@ -8,6 +8,10 @@ function firewall_targets(): array
     if (is_file($apache)) {
         $list[] = ['id' => 'apache', 'label' => 'Apache', 'path' => $apache];
     }
+    $nginx = str_replace('/', '\\', NGINX_BIN);
+    if (is_file($nginx)) {
+        $list[] = ['id' => 'nginx', 'label' => 'Nginx', 'path' => $nginx];
+    }
     foreach (PHP_VERSIONS as $key => $meta) {
         $exe = str_replace('/', '\\', $meta['dir'] . '/php.exe');
         if (!is_file($exe)) {

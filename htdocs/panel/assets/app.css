@@ -315,6 +315,7 @@ a:hover { text-decoration: underline; }
 .pill.down { color: var(--danger); }
 
 .btn-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.server-switch { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 button.btn, a.btn {
   appearance: none;
   border: 0;

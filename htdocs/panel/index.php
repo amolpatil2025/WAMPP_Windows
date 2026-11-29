@@ -11,7 +11,7 @@ require __DIR__ . '/includes/bootstrap.php';
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Nunito:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="assets/app.css?v=22">
+  <link rel="stylesheet" href="assets/app.css?v=23">
 </head>
 <body class="theme-neu">
   <div class="app">
@@ -20,7 +20,7 @@ require __DIR__ . '/includes/bootstrap.php';
         <img class="brand-mark" src="assets/patilweb-logo.jpg" alt="">
         <div class="brand-copy">
           <strong>PatilWeb CPanel</strong>
-          <span>Control Panel for<br>Windows Apache Server</span>
+          <span>Control Panel for<br>Windows Apache / Nginx</span>
         </div>
       </div>
       <nav class="nav">
@@ -78,7 +78,11 @@ require __DIR__ . '/includes/bootstrap.php';
               <div class="row-between ov-section-head">
                 <div>
                   <h2>Services</h2>
-                  <p class="muted">Web server, database, local mail, and FTP</p>
+                  <p class="muted">Apache or Nginx on port 80, plus database, mail, and FTP</p>
+                </div>
+                <div class="server-switch" id="server-switch" role="group" aria-label="Web server">
+                  <button class="btn" type="button" data-web-server="apache" aria-pressed="true">Apache</button>
+                  <button class="btn" type="button" data-web-server="nginx" aria-pressed="false">Nginx</button>
                 </div>
               </div>
               <div class="ov-service-list" id="ov-services"></div>
@@ -133,6 +137,7 @@ require __DIR__ . '/includes/bootstrap.php';
                 <li>Mail from PHP lands in Mailpit — nothing is sent to the internet.</li>
                 <li>Open <strong>FTP</strong> for the host, port, and upload accounts.</li>
                 <li>Use <strong>Sites</strong> to add custom domains like <code>myapp.test</code>.</li>
+                <li>The <strong>Apache / Nginx</strong> switch moves port 80. Sites and PHP stay the same.</li>
               </ul>
             </div>
           </aside>
@@ -188,7 +193,7 @@ require __DIR__ . '/includes/bootstrap.php';
               </label>
               <label class="check-row">
                 <input type="checkbox" id="site-enabled" checked>
-                Enabled (serve over Apache)
+                Enabled
               </label>
               <label class="check-row">
                 <input type="checkbox" id="site-create-folder" checked>
@@ -198,7 +203,7 @@ require __DIR__ . '/includes/bootstrap.php';
                 <button class="btn primary" type="submit" id="site-save-btn">Save site</button>
                 <button class="btn" type="button" id="site-reset-btn">Clear</button>
               </div>
-              <p class="meta">Saving updates Apache vhosts, reloads Apache, and tries to write the Windows hosts file.</p>
+              <p class="meta">Saving writes Apache and Nginx site configs, reloads whichever server is on port 80, and tries to update the Windows hosts file.</p>
             </form>
           </div>
         </div>
@@ -380,6 +385,7 @@ require __DIR__ . '/includes/bootstrap.php';
             <select id="config-select">
               <option value="php-fpm">Apache PHP vhosts</option>
               <option value="httpd">Apache httpd.conf</option>
+              <option value="nginx">Nginx nginx.conf</option>
               <option value="php74">php.ini (7.4)</option>
               <option value="php80">php.ini (8.0)</option>
               <option value="php84">php.ini (8.4)</option>
@@ -588,6 +594,6 @@ require __DIR__ . '/includes/bootstrap.php';
   </div>
 
   <div class="toast" id="toast"></div>
-  <script src="assets/app.js?v=21"></script>
+  <script src="assets/app.js?v=23"></script>
 </body>
 </html>

@@ -1,0 +1,22 @@
+{
+    "offiziellecharts.local": {
+        "root": "offiziellecharts/public",
+        "php": true,
+        "port": "9123"
+    },
+    "gfk-entertainment.local": {
+        "root": "gfk-entertainment/htdocs",
+        "php": true,
+        "port": "9123"
+    },
+    "musicdreport.local": {
+        "root": "covetl_reports/musicdereports.music-panel.int/htdocs",
+        "php": true,
+        "port": "9123"
+    },
+    "pma.app.entertainment.gfk.com.local": {
+        "root": "myadmin",
+        "php": true,
+        "port": "9123"
+    }
+}

@@ -8,6 +8,10 @@ define('WEB_ROOT', str_replace('\\', '/', dirname(__DIR__, 3)));
 define('SCRIPTS_DIR', WEB_ROOT . '/scripts');
 define('APACHE_BIN', WEB_ROOT . '/Apache24/bin/httpd.exe');
 define('APACHE_ROOT', WEB_ROOT . '/Apache24');
+define('NGINX_ROOT', WEB_ROOT . '/nginx_server');
+define('NGINX_BIN', NGINX_ROOT . '/nginx.exe');
+define('NGINX_CONF', NGINX_ROOT . '/conf/nginx.conf');
+define('NGINX_GENERATED', NGINX_ROOT . '/conf/generated/stack.conf');
 
 define('MAILPIT_BIN', WEB_ROOT . '/mailpit/mailpit.exe');
 const MAILPIT_SMTP_PORT = 1025;
@@ -541,6 +545,12 @@ function service_status(): array
             'up' => process_running('httpd.exe') && port_listening(80),
             'port' => 80,
         ],
+        'nginx' => function_exists('nginx_status_brief') ? nginx_status_brief() : [
+            'up' => false,
+            'installed' => is_file(NGINX_BIN),
+            'port' => 80,
+        ],
+        'web_server' => function_exists('web_server_mode') ? web_server_mode() : 'apache',
         'php' => $php,
         'default_php' => $default,
         'localhost_domains' => LOCALHOST_DOMAINS,
@@ -641,6 +651,42 @@ function parse_apache_error_line(string $line): array
     return $entry;
 }
 
+function parse_nginx_error_line(string $line): array
+{
+    $entry = [
+        'time' => '',
+        'level' => 'info',
+        'category' => 'nginx',
+        'code' => '',
+        'client' => '',
+        'pid' => '',
+        'message' => $line,
+        'raw' => $line,
+        'kind' => 'error',
+    ];
+    if (preg_match('/^(\d{4}\/\d{2}\/\d{2}\s+\d{2}:\d{2}:\d{2})\s+\[([^\]]+)\]\s+(\d+#\d+):\s*(.*)$/', $line, $m)) {
+        $entry['time'] = $m[1];
+        $entry['pid'] = $m[3];
+        $level = strtolower($m[2]);
+        if (in_array($level, ['emerg', 'alert', 'crit', 'error'], true)) {
+            $entry['level'] = 'error';
+        } elseif ($level === 'warn') {
+            $entry['level'] = 'warn';
+        } elseif ($level === 'notice') {
+            $entry['level'] = 'notice';
+        } elseif ($level === 'info' || $level === 'debug') {
+            $entry['level'] = 'info';
+        }
+        $rest = $m[4];
+        if (preg_match('/client:\s*([^,]+)/', $rest, $cm)) {
+            $entry['client'] = trim($cm[1]);
+        }
+        $message = trim(explode(', client:', $rest)[0]);
+        $entry['message'] = $message !== '' ? $message : $line;
+    }
+    return $entry;
+}
+
 function parse_apache_access_line(string $line): array
 {
     $entry = [
@@ -737,10 +783,12 @@ function parse_log_lines(array $lines, string $format): array
         if ($line === '') {
             continue;
         }
-        if ($format === 'apache_access') {
+        if ($format === 'apache_access' || $format === 'nginx_access') {
             $entries[] = parse_apache_access_line($line);
         } elseif ($format === 'php_error') {
             $entries[] = parse_php_error_line($line);
+        } elseif ($format === 'nginx_error') {
+            $entries[] = parse_nginx_error_line($line);
         } else {
             $entries[] = parse_apache_error_line($line);
         }
@@ -787,3 +835,6 @@ require __DIR__ . '/sites.php';
 require __DIR__ . '/phpini.php';
 require __DIR__ . '/ftp.php';
 require __DIR__ . '/firewall.php';
+require __DIR__ . '/nginx.php';
+
+regenerate_nginx_stack(false);
